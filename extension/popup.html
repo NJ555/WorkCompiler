@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>WorkCompiler Recorder</title>
+  <style>
+    body { width: 260px; margin: 0; padding: 14px; font-family: system-ui, sans-serif; background: #0f172a; color: #f8fafc; }
+    h1 { font-size: 14px; margin: 0 0 8px 0; }
+    p { font-size: 12px; color: #94a3b8; margin: 0 0 12px 0; }
+    button { width: 100%; padding: 8px; border: none; border-radius: 6px; font-weight: 600; cursor: pointer; margin-bottom: 8px; }
+    #start { background: #38bdf8; color: #0f172a; }
+    #stop { background: #ef4444; color: #ffffff; }
+    #status { font-size: 12px; color: #cbd5e1; margin-top: 4px; }
+  </style>
+</head>
+<body>
+  <h1>WorkCompiler Recorder</h1>
+  <p>Active-tab only. Sensitive fields redacted before leaving the page.</p>
+  <button id="start">Start Recording</button>
+  <button id="stop" disabled>Stop &amp; Upload</button>
+  <div id="status">Status: Idle</div>
+  <script src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,269 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Sales Reporting Portal — WorkCompiler Fixture</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #0ea5e9;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    body { margin: 0; padding: 2rem; background: var(--bg); color: var(--text); }
+    .container { max-width: 820px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; }
+    h1 { margin: 0; font-size: 1.5rem; }
+    .badge { font-size: 0.75rem; padding: 0.25rem 0.6rem; border-radius: 999px; background: var(--card); border: 1px solid var(--border); color: var(--muted); }
+    .badge.warn { color: var(--warn); border-color: var(--warn); }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 1.5rem; margin-bottom: 1.25rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 0.35rem; }
+    select, input { width: 100%; padding: 0.55rem 0.75rem; border-radius: 8px; border: 1px solid var(--border); background: #0f172a; color: var(--text); font-size: 0.95rem; }
+    .summary { display: flex; gap: 2rem; flex-wrap: wrap; align-items: center; }
+    .metric { min-width: 150px; }
+    .metric .label { font-size: 0.8rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+    .metric .value { font-size: 1.6rem; font-weight: 700; color: var(--accent); margin-top: 0.2rem; }
+    .actions { display: flex; gap: 0.75rem; margin-top: 1.25rem; flex-wrap: wrap; }
+    button { cursor: pointer; border: none; border-radius: 8px; padding: 0.65rem 1.2rem; font-weight: 600; font-size: 0.95rem; background: var(--accent); color: #0f172a; }
+    button:hover { background: var(--accent-hover); }
+    button.secondary { background: transparent; border: 1px solid var(--border); color: var(--text); }
+    table { width: 100%; border-collapse: collapse; margin-top: 0.75rem; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 0.55rem 0.65rem; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    .drift-layout .grid { grid-template-columns: 1fr; }
+    .drift-layout .actions { flex-direction: row-reverse; justify-content: flex-end; }
+  </style>
+</head>
+<body>
+  <div class="container" id="app-root">
+    <header>
+      <div>
+        <h1>Sales Reporting Portal</h1>
+        <span class="badge">Synthetic Fixture &middot; WorkCompiler</span>
+      </div>
+      <div id="mode-badges"></div>
+    </header>
+
+    <section class="card">
+      <div class="grid">
+        <div>
+          <label for="month-select">Reporting Period (Month)</label>
+          <select id="month-select" name="month" aria-label="Reporting Period">
+            <option value="2026-03">2026-03</option>
+            <option value="2026-04" selected>2026-04</option>
+            <option value="2026-05">2026-05</option>
+          </select>
+        </div>
+        <div>
+          <label for="region-select">Sales Region</label>
+          <select id="region-select" name="region" aria-label="Sales Region">
+            <option value="North">North</option>
+            <option value="West" selected>West</option>
+            <option value="South">South</option>
+          </select>
+        </div>
+        <div>
+          <label for="operator-password">Operator Password (Redaction Test)</label>
+          <input id="operator-password" name="password" type="password" placeholder="Do not record" autocomplete="off" />
+        </div>
+      </div>
+
+      <div class="actions" id="action-bar">
+        <button id="export-csv-btn" type="button" data-testid="export-csv">Export CSV</button>
+        <button id="refresh-btn" type="button" class="secondary">Apply Filters</button>
+      </div>
+    </section>
+
+    <section class="card" id="summary-banner" aria-label="Portal Summary Evidence">
+      <div class="summary">
+        <div class="metric">
+          <div class="label">Order Count</div>
+          <div class="value" id="summary-count" data-testid="summary-count">0</div>
+        </div>
+        <div class="metric">
+          <div class="label">Total Amount (INR)</div>
+          <div class="value" id="summary-total-inr" data-testid="summary-total-inr">0.00</div>
+        </div>
+        <div class="metric">
+          <div class="label">Total Amount (Paise)</div>
+          <div class="value" id="summary-total-paise" data-testid="summary-total-paise">0</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 style="margin:0 0 0.5rem 0; font-size:1.05rem;">Filtered Preview</h2>
+      <table>
+        <thead>
+          <tr>
+            <th>Order ID</th>
+            <th>Period</th>
+            <th>Region</th>
+            <th>Team</th>
+            <th>Customer</th>
+            <th>Amount (INR)</th>
+          </tr>
+        </thead>
+        <tbody id="preview-tbody"></tbody>
+      </table>
+    </section>
+  </div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const isDrift = params.get("drift") === "1";
+    const isStale = params.get("stale") === "1";
+
+    const DATASET = {
+      "2026-03|North": [
+        { order_id: "00011", period: "2026-03", region: "North", team: "Gamma", customer: "NorthStar", amount_paise: 150000 },
+        { order_id: "00012", period: "2026-03", region: "North", team: "Delta", customer: "PeakCo", amount_paise: 250000 }
+      ],
+      "2026-03|West": [
+        { order_id: "00021", period: "2026-03", region: "West", team: "Alpha", customer: "Legacy Ltd", amount_paise: 200000 },
+        { order_id: "00022", period: "2026-03", region: "West", team: "Beta", customer: "OldCo", amount_paise: 300000 }
+      ],
+      "2026-03|South": [
+        { order_id: "00031", period: "2026-03", region: "South", team: "Delta", customer: "BayTech", amount_paise: 180000 }
+      ],
+      "2026-04|North": [
+        { order_id: "00111", period: "2026-04", region: "North", team: "Gamma", customer: "Summit Corp", amount_paise: 220000 },
+        { order_id: "00112", period: "2026-04", region: "North", team: "Gamma", customer: "Horizon Inc", amount_paise: 130000 }
+      ],
+      "2026-04|West": [
+        { order_id: "00101", period: "2026-04", region: "West", team: "Alpha", customer: "Acme Corp", amount_paise: 125050 },
+        { order_id: "00102", period: "2026-04", region: "West", team: "Alpha", customer: "Zenith Labs", amount_paise: 74950 },
+        { order_id: "00103", period: "2026-04", region: "West", team: "Beta", customer: "Orbit Retail", amount_paise: 300000 }
+      ],
+      "2026-04|South": [
+        { order_id: "00131", period: "2026-04", region: "South", team: "Delta", customer: "Coastal Co", amount_paise: 410000 },
+        { order_id: "00132", period: "2026-04", region: "South", team: "Epsilon", customer: "Deccan Traders", amount_paise: 90000 }
+      ],
+      "2026-05|North": [
+        { order_id: "00211", period: "2026-05", region: "North", team: "Gamma", customer: "Alpine Sys", amount_paise: 310000 }
+      ],
+      "2026-05|West": [
+        { order_id: "00201", period: "2026-05", region: "West", team: "Alpha", customer: "Metro Mart", amount_paise: 165000 },
+        { order_id: "00202", period: "2026-05", region: "West", team: "Beta", customer: "Westline", amount_paise: 235000 }
+      ],
+      "2026-05|South": [
+        { order_id: "00231", period: "2026-05", region: "South", team: "Delta", customer: "Harbor IO", amount_paise: 275000 }
+      ]
+    };
+
+    const badges = document.getElementById("mode-badges");
+    if (isDrift) {
+      document.getElementById("app-root").classList.add("drift-layout");
+      const b = document.createElement("span");
+      b.className = "badge warn";
+      b.textContent = "DRIFT MODE";
+      badges.appendChild(b);
+      const exportBtn = document.getElementById("export-csv-btn");
+      exportBtn.id = "download-report-mutated";
+      exportBtn.textContent = "Download Report CSV";
+      exportBtn.setAttribute("data-testid", "download-report-mutated");
+    }
+    if (isStale) {
+      const b = document.createElement("span");
+      b.className = "badge warn";
+      b.style.marginLeft = "0.4rem";
+      b.textContent = "STALE EXPORT MODE";
+      badges.appendChild(b);
+    }
+
+    const monthSelect = document.getElementById("month-select");
+    const regionSelect = document.getElementById("region-select");
+    const exportBtn = document.querySelector("[data-testid='export-csv'], [data-testid='download-report-mutated']");
+
+    function getDisplayRows() {
+      const key = `${monthSelect.value}|${regionSelect.value}`;
+      return DATASET[key] || [];
+    }
+
+    function getExportRows() {
+      const display = getDisplayRows();
+      if (!isStale) return display;
+      // Serve stale 2026-03 rows with identical count and total_paise to test verification blocking
+      return display.map((r, i) => ({
+        order_id: `STALE${String(i + 1).padStart(3, "0")}`,
+        period: "2026-03",
+        region: r.region,
+        team: r.team,
+        customer: r.customer,
+        amount_paise: r.amount_paise
+      }));
+    }
+
+    function render() {
+      const rows = getDisplayRows();
+      const totalPaise = rows.reduce((acc, r) => acc + r.amount_paise, 0);
+      document.getElementById("summary-count").textContent = String(rows.length);
+      document.getElementById("summary-total-paise").textContent = String(totalPaise);
+      document.getElementById("summary-total-inr").textContent = (totalPaise / 100).toFixed(2);
+
+      const tbody = document.getElementById("preview-tbody");
+      tbody.innerHTML = "";
+      for (const r of rows) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = `
+          <td>${r.order_id}</td>
+          <td>${r.period}</td>
+          <td>${r.region}</td>
+          <td>${r.team}</td>
+          <td>${r.customer}</td>
+          <td>${(r.amount_paise / 100).toFixed(2)}</td>
+        `;
+        tbody.appendChild(tr);
+      }
+
+      // Expose structured independent DOM evidence for Playwright E3 extraction
+      const banner = document.getElementById("summary-banner");
+      banner.dataset.period = monthSelect.value;
+      banner.dataset.region = regionSelect.value;
+      banner.dataset.expectedCount = String(rows.length);
+      banner.dataset.expectedTotalPaise = String(totalPaise);
+      banner.dataset.recordsJson = JSON.stringify(rows);
+    }
+
+    function toCsv(rows) {
+      const header = ["order_id", "period", "region", "team", "customer", "amount_paise"];
+      const lines = [header.join(",")];
+      for (const r of rows) {
+        const vals = header.map((k) => {
+          const s = String(r[k] ?? "");
+          return s.includes(",") || s.includes('"') ? `"${s.replace(/"/g, '""')}"` : s;
+        });
+        lines.push(vals.join(","));
+      }
+      return lines.join("\n") + "\n";
+    }
+
+    exportBtn.addEventListener("click", () => {
+      const csvText = toCsv(getExportRows());
+      const blob = new Blob([csvText], { type: "text/csv;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `sales_${regionSelect.value}_${monthSelect.value}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+
+    monthSelect.addEventListener("change", render);
+    regionSelect.addEventListener("change", render);
+    document.getElementById("refresh-btn").addEventListener("click", render);
+
+    render();
+  </script>
+</body>
+</html>

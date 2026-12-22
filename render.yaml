@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: workcompiler
+    runtime: docker
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: WORKC_DATA_DIR
+        value: /tmp/workc_data
+      - key: WORKC_API_TOKEN
+        generateValue: true

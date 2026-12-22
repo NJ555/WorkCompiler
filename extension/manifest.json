@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "WorkCompiler Recorder",
+  "version": "0.1.0",
+  "description": "Active-tab-only deterministic workflow recorder with capture-time redaction and downloadId correlation.",
+  "permissions": [
+    "activeTab",
+    "downloads",
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8000/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "WorkCompiler Recorder"
+  }
+}
