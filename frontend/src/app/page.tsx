@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
@@ -7,11 +8,10 @@ import {
   ChevronRight,
   Download,
   ExternalLink,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PanelRightClose,
-  PanelRightOpen,
+  Eye,
+  EyeOff,
   Play,
+  RotateCcw,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -20,7 +20,7 @@ import {
 import { BenchmarkModal } from "@/components/BenchmarkModal";
 import { CommandPalette } from "@/components/CommandPalette";
 import { ExecutionTimeline } from "@/components/ExecutionTimeline";
-import { SpatialDag3D } from "@/components/SpatialDag3D";
+import type { SceneCameraPreset } from "@/components/Spatial3DScene";
 import {
   WIR_EDGES,
   WIR_NODES,
@@ -29,6 +29,11 @@ import {
   type TimelineEvent,
   type WIRNodeDef,
 } from "@/lib/wirData";
+
+const Spatial3DScene = dynamic(
+  () => import("@/components/Spatial3DScene").then((m) => m.Spatial3DScene),
+  { ssr: false }
+);
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
@@ -47,6 +52,9 @@ interface RunReceipt {
   download_url?: string;
 }
 
+const GLASS_PANEL =
+  "rounded-2xl border border-white/15 bg-slate-950/45 shadow-[0_24px_80px_rgba(0,0,0,0.7)] backdrop-blur-2xl";
+
 function nowTimeLabel(): string {
   return new Date().toLocaleTimeString("en-GB", { hour12: false });
 }
@@ -57,9 +65,9 @@ export default function WorkbenchPage() {
   const [region, setRegion] = useState("West");
   const [token, setToken] = useState("dev-local-token");
 
-  const [leftOpen, setLeftOpen] = useState(true);
-  const [rightOpen, setRightOpen] = useState(true);
-  const [timelineOpen, setTimelineOpen] = useState(true);
+  const [cinemaMode, setCinemaMode] = useState(false);
+  const [cameraPreset, setCameraPreset] = useState<SceneCameraPreset>("orbit");
+  const [timelineOpen, setTimelineOpen] = useState(false);
   const [showRawJson, setShowRawJson] = useState(false);
 
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -75,7 +83,6 @@ export default function WorkbenchPage() {
   const [nodeStatuses, setNodeStatuses] = useState<Record<string, NodeExecutionStatus>>({});
   const [timeline, setTimeline] = useState<TimelineEvent[]>([]);
 
-  // Live /health engine connection probe
   useEffect(() => {
     let active = true;
     fetch(`${API_BASE}/health`)
@@ -92,7 +99,6 @@ export default function WorkbenchPage() {
     };
   }, []);
 
-  // Global keyboard shortcuts
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent) {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -108,12 +114,7 @@ export default function WorkbenchPage() {
   }, []);
 
   const pushEvent = useCallback(
-    (
-      node_id: string,
-      status: TimelineEvent["status"],
-      message: string,
-      durationMs?: number
-    ) => {
+    (node_id: string, status: TimelineEvent["status"], message: string, durationMs?: number) => {
       setTimeline((prev) => [
         {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
@@ -129,51 +130,47 @@ export default function WorkbenchPage() {
     []
   );
 
-  const animateOutcome = useCallback(
-    (haltAtIdx: number | null, mode: "live" | "replay") => {
-      setRunOriginMode(mode);
-      setIsReplaying(true);
-      const stopIdx = haltAtIdx !== null ? haltAtIdx : WIR_NODES.length - 1;
-      const initial: Record<string, NodeExecutionStatus> = {};
-      WIR_NODES.forEach((n, i) => {
-        initial[n.node_id] = i === 0 ? "active" : "idle";
-      });
-      setNodeStatuses(initial);
+  const animateOutcome = useCallback((haltAtIdx: number | null, mode: "live" | "replay") => {
+    setRunOriginMode(mode);
+    setIsReplaying(true);
+    const stopIdx = haltAtIdx !== null ? haltAtIdx : WIR_NODES.length - 1;
+    const initial: Record<string, NodeExecutionStatus> = {};
+    WIR_NODES.forEach((n, i) => {
+      initial[n.node_id] = i === 0 ? "active" : "idle";
+    });
+    setNodeStatuses(initial);
 
-      let idx = 0;
-      const timer = window.setInterval(() => {
-        const currentNode = WIR_NODES[idx];
-        if (idx >= stopIdx) {
-          window.clearInterval(timer);
-          setNodeStatuses((prev) => {
-            const next = { ...prev };
-            if (haltAtIdx !== null) {
-              next[currentNode.node_id] = "failed";
-              for (let j = idx + 1; j < WIR_NODES.length; j += 1) {
-                next[WIR_NODES[j].node_id] = "blocked";
-              }
-            } else {
-              next[currentNode.node_id] = "verified";
+    let idx = 0;
+    const timer = window.setInterval(() => {
+      const currentNode = WIR_NODES[idx];
+      if (idx >= stopIdx) {
+        window.clearInterval(timer);
+        setNodeStatuses((prev) => {
+          const next = { ...prev };
+          if (haltAtIdx !== null) {
+            next[currentNode.node_id] = "failed";
+            for (let j = idx + 1; j < WIR_NODES.length; j += 1) {
+              next[WIR_NODES[j].node_id] = "blocked";
             }
-            return next;
-          });
-          setSelectedNode(currentNode);
-          setIsReplaying(false);
-          return;
-        }
-
-        const nextNode = WIR_NODES[idx + 1];
-        setNodeStatuses((prev) => ({
-          ...prev,
-          [currentNode.node_id]: "verified",
-          [nextNode.node_id]: "active",
-        }));
-        setSelectedNode(nextNode);
-        idx += 1;
-      }, 240);
-    },
-    []
-  );
+          } else {
+            next[currentNode.node_id] = "verified";
+          }
+          return next;
+        });
+        setSelectedNode(currentNode);
+        setIsReplaying(false);
+        return;
+      }
+      const nextNode = WIR_NODES[idx + 1];
+      setNodeStatuses((prev) => ({
+        ...prev,
+        [currentNode.node_id]: "verified",
+        [nextNode.node_id]: "active",
+      }));
+      setSelectedNode(nextNode);
+      idx += 1;
+    }, 260);
+  }, []);
 
   async function triggerRun(stale: boolean) {
     setRunning(true);
@@ -181,13 +178,11 @@ export default function WorkbenchPage() {
     setReceipt(null);
     setRunOriginMode("live");
     setNodeStatuses({ n01_apply_filters: "active" });
-    setStatusNote("Connecting to engine and executing workflow...");
+    setStatusNote("Waking worker and executing workflow...");
     pushEvent(
       "n01_apply_filters",
       "active",
-      stale
-        ? `Started safety demo run (${month} / ${region}, ?stale=1)`
-        : `Started live run (${month} / ${region})`
+      stale ? `Safety demo started (${month} / ${region}, ?stale=1)` : `Live run started (${month} / ${region})`
     );
 
     const startedAt = performance.now();
@@ -228,7 +223,7 @@ export default function WorkbenchPage() {
         pushEvent(
           "n04_validate_source_export",
           "failed",
-          `Publication blocked: ${data.fault_attribution} (${data.error_code})`,
+          `Blocked: ${data.fault_attribution} (${data.error_code})`,
           elapsed
         );
       } else if (data.state === "SUCCEEDED") {
@@ -236,23 +231,22 @@ export default function WorkbenchPage() {
         pushEvent(
           "n07_atomic_publish",
           "verified",
-          `Verified ${data.row_count} rows (${data.evidence_level}) and published atomically`,
+          `Verified ${data.row_count} rows (${data.evidence_level}) and published`,
           elapsed
         );
       } else {
-        pushEvent("coordinator", "info", `Run finished with state: ${data.state}`, elapsed);
+        pushEvent("coordinator", "info", `Finished with state: ${data.state}`, elapsed);
       }
     } catch (err) {
       const elapsed = Math.round(performance.now() - startedAt);
       setNodeStatuses({});
-      if (err instanceof DOMException && err.name === "AbortError") {
-        setErrorMsg("Request timed out after 90s waiting for the cloud worker.");
-        pushEvent("coordinator", "failed", "Request timed out (90s)", elapsed);
-      } else {
-        const detail = err instanceof Error ? err.message : String(err);
-        setErrorMsg(`Network/CORS error calling ${API_BASE}: ${detail}`);
-        pushEvent("coordinator", "failed", `Connection error: ${detail}`, elapsed);
-      }
+      const detail = err instanceof Error ? err.message : String(err);
+      setErrorMsg(
+        err instanceof DOMException && err.name === "AbortError"
+          ? "Request timed out after 90s waiting for the cloud worker."
+          : `Network/CORS error calling ${API_BASE}: ${detail}`
+      );
+      pushEvent("coordinator", "failed", `Connection error: ${detail}`, elapsed);
     } finally {
       clearTimeout(timeout);
       setStatusNote(null);
@@ -266,366 +260,322 @@ export default function WorkbenchPage() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-[#07090F] text-[#F1F5F9]">
-      {/* Top Navigation */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-slate-800/80 bg-[#0D111B]/95 px-4 backdrop-blur-md">
-        <div className="flex items-center gap-3">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#7C9CFF]/40 bg-[#7C9CFF]/15 font-mono text-xs font-bold text-[#7C9CFF]">
+    <div className="relative min-h-screen w-full overflow-hidden text-[#F1F5F9]">
+      {/* Full-viewport 3D WebGL Spatial Scene */}
+      <Spatial3DScene
+        nodes={WIR_NODES}
+        edges={WIR_EDGES}
+        selectedNodeId={selectedNode.node_id}
+        onSelectNode={(n) => setSelectedNode(n)}
+        nodeStatuses={nodeStatuses}
+        cameraPreset={cameraPreset}
+      />
+
+      {/* Floating Spatial Glass Top Bar */}
+      <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 p-3">
+        <div className={`pointer-events-auto flex items-center gap-3 px-3.5 py-2 ${GLASS_PANEL}`}>
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-sky-400/40 bg-sky-400/15 font-mono text-xs font-bold text-sky-300">
             W
           </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-sm font-semibold tracking-tight text-[#F1F5F9]">
+          <div>
+            <div className="text-sm font-semibold leading-none tracking-tight text-white">
               WorkCompiler
-            </span>
-            <span className="hidden font-mono text-[10px] text-[#94A3B8] sm:inline">
-              {WORKFLOW_META.slug} · v{WORKFLOW_META.revision}
-            </span>
+            </div>
+            <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+              {WORKFLOW_META.slug} · v{WORKFLOW_META.revision} · WebGL 3D
+            </div>
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        {/* Camera Presets */}
+        <div className={`pointer-events-auto hidden items-center gap-1 p-1 md:flex ${GLASS_PANEL}`}>
+          {(
+            [
+              ["orbit", "Spatial Orbit"],
+              ["flythrough", "Flythrough"],
+              ["blueprint", "Top-Down"],
+            ] as Array<[SceneCameraPreset, string]>
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setCameraPreset(id)}
+              className={`rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                cameraPreset === id
+                  ? "bg-sky-400 text-slate-950 shadow"
+                  : "text-slate-300 hover:bg-white/10 hover:text-white"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className={`pointer-events-auto flex items-center gap-1.5 px-2.5 py-1.5 ${GLASS_PANEL}`}>
+          <button
+            type="button"
+            onClick={() => setCinemaMode((prev) => !prev)}
+            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-slate-200 transition hover:bg-white/10"
+            title="Toggle Pure 3D Cinema Mode"
+          >
+            {cinemaMode ? <Eye className="h-3.5 w-3.5 text-sky-300" /> : <EyeOff className="h-3.5 w-3.5 text-slate-400" />}
+            <span className="hidden sm:inline">{cinemaMode ? "Show HUD" : "Pure 3D"}</span>
+          </button>
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            className="flex items-center gap-2 rounded-lg border border-slate-800 bg-[#131925] px-3 py-1.5 text-xs text-[#94A3B8] transition hover:border-slate-600 hover:text-[#F1F5F9]"
+            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-slate-200 transition hover:bg-white/10"
           >
             <Search className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Command</span>
-            <kbd className="rounded bg-[#07090F] px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+            <kbd className="hidden rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-slate-300 sm:inline">
               Ctrl K
             </kbd>
           </button>
-
           <button
             type="button"
             onClick={() => setBenchOpen(true)}
-            className="flex items-center gap-1.5 rounded-lg border border-slate-800 bg-[#131925] px-3 py-1.5 text-xs text-[#94A3B8] transition hover:border-slate-600 hover:text-[#F1F5F9]"
+            className="flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs text-slate-200 transition hover:bg-white/10"
           >
-            <Activity className="h-3.5 w-3.5 text-[#64E8D5]" />
+            <Activity className="h-3.5 w-3.5 text-emerald-300" />
             <span className="hidden sm:inline">Benchmarks</span>
           </button>
-
-          <div
-            className="flex items-center gap-1.5 rounded-full border border-slate-800 bg-[#131925] px-2.5 py-1 font-mono text-[10px] text-[#94A3B8]"
-            title={`Engine endpoint: ${API_BASE}`}
-          >
+          <div className="flex items-center gap-1.5 border-l border-white/10 pl-2 font-mono text-[10px] text-slate-300">
             <span
               className={`h-2 w-2 rounded-full ${
                 engineStatus === "online"
-                  ? "bg-[#34D399]"
+                  ? "bg-emerald-400"
                   : engineStatus === "offline"
-                  ? "bg-[#FB7185]"
-                  : "bg-[#FBBF24] animate-pulse"
+                  ? "bg-rose-400"
+                  : "bg-amber-400 animate-pulse"
               }`}
             />
-            <span className="hidden md:inline">
-              {engineStatus === "online"
-                ? "Engine Ready"
-                : engineStatus === "offline"
-                ? "Engine Offline"
-                : "Connecting"}
+            <span className="hidden lg:inline">
+              {engineStatus === "online" ? "Ready" : engineStatus === "offline" ? "Offline" : "..."}
             </span>
           </div>
         </div>
       </header>
 
-      {/* Main 3-Pane Workspace */}
-      <div className="flex flex-1 flex-col gap-3 p-3">
-        <div className="flex flex-1 flex-col gap-3 lg:flex-row">
-          {/* Left Panel — Workflow Controls */}
-          {leftOpen ? (
-            <aside className="flex w-full shrink-0 flex-col gap-4 rounded-2xl border border-slate-800/80 bg-[#0D111B] p-4 lg:w-72">
-              <div className="flex items-center justify-between">
-                <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
-                  Workflow Controls
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setLeftOpen(false)}
-                  className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-[#F1F5F9]"
-                  title="Collapse panel"
-                >
-                  <PanelLeftClose className="h-3.5 w-3.5" />
-                </button>
-              </div>
+      {/* Left Floating Spatial Glass Dock — Controls */}
+      {!cinemaMode && (
+        <aside className={`fixed left-3 top-20 z-20 flex w-[calc(100vw-24px)] max-w-[272px] flex-col gap-3.5 p-4 transition-all ${GLASS_PANEL}`}>
+          <div className="flex items-center justify-between">
+            <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+              Workflow Controls
+            </h2>
+            {runOriginMode !== "idle" && (
+              <span className="rounded-full border border-white/15 bg-white/5 px-2 py-0.5 font-mono text-[9px] uppercase text-sky-300">
+                {runOriginMode}
+              </span>
+            )}
+          </div>
 
-              <div className="rounded-xl border border-slate-800 bg-[#131925] p-3">
-                <div className="text-xs font-semibold text-[#F1F5F9]">
-                  Monthly Sales by Region
-                </div>
-                <div className="mt-1 font-mono text-[10px] text-[#94A3B8]">
-                  {WORKFLOW_META.workflow_id} · {WORKFLOW_META.schema_version}
-                </div>
-              </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="mb-1 block text-[10px] uppercase tracking-wider text-slate-400">
+                Period
+              </label>
+              <select
+                value={month}
+                onChange={(e) => setMonth(e.target.value)}
+                className="w-full rounded-lg border border-white/15 bg-slate-950/70 px-2.5 py-2 font-mono text-xs text-white outline-none focus:border-sky-400"
+              >
+                <option value="2026-03">2026-03</option>
+                <option value="2026-04">2026-04</option>
+                <option value="2026-05">2026-05</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1 block text-[10px] uppercase tracking-wider text-slate-400">
+                Region
+              </label>
+              <select
+                value={region}
+                onChange={(e) => setRegion(e.target.value)}
+                className="w-full rounded-lg border border-white/15 bg-slate-950/70 px-2.5 py-2 text-xs text-white outline-none focus:border-sky-400"
+              >
+                <option value="North">North</option>
+                <option value="West">West</option>
+                <option value="South">South</option>
+              </select>
+            </div>
+          </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
-                <div>
-                  <label className="mb-1 block text-[11px] text-[#94A3B8]">Period</label>
-                  <select
-                    value={month}
-                    onChange={(e) => setMonth(e.target.value)}
-                    className="w-full rounded-lg border border-slate-800 bg-[#131925] px-2.5 py-2 font-mono text-xs text-[#F1F5F9] outline-none focus:border-[#7C9CFF]"
-                  >
-                    <option value="2026-03">2026-03</option>
-                    <option value="2026-04">2026-04</option>
-                    <option value="2026-05">2026-05</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] text-[#94A3B8]">Region</label>
-                  <select
-                    value={region}
-                    onChange={(e) => setRegion(e.target.value)}
-                    className="w-full rounded-lg border border-slate-800 bg-[#131925] px-2.5 py-2 text-xs text-[#F1F5F9] outline-none focus:border-[#7C9CFF]"
-                  >
-                    <option value="North">North</option>
-                    <option value="West">West</option>
-                    <option value="South">South</option>
-                  </select>
-                </div>
-              </div>
+          <div>
+            <label className="mb-1 block text-[10px] uppercase tracking-wider text-slate-400">
+              Bearer Token
+            </label>
+            <input
+              type="password"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              className="w-full rounded-lg border border-white/15 bg-slate-950/70 px-3 py-2 font-mono text-xs text-white outline-none focus:border-sky-400"
+            />
+          </div>
 
-              <div>
-                <label className="mb-1 block text-[11px] text-[#94A3B8]">
-                  Bearer Token
-                </label>
-                <input
-                  type="password"
-                  value={token}
-                  onChange={(e) => setToken(e.target.value)}
-                  className="w-full rounded-lg border border-slate-800 bg-[#131925] px-3 py-2 font-mono text-xs text-[#F1F5F9] outline-none focus:border-[#7C9CFF]"
-                />
-              </div>
-
-              <div className="flex flex-col gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={running}
-                  onClick={() => triggerRun(false)}
-                  className="flex items-center justify-center gap-2 rounded-lg bg-[#7C9CFF] px-4 py-2.5 text-xs font-semibold text-[#07090F] transition hover:brightness-110 disabled:opacity-50"
-                >
-                  <Play className="h-3.5 w-3.5 fill-current" />
-                  {running ? "Executing..." : "Run Workflow"}
-                </button>
-                <button
-                  type="button"
-                  disabled={running}
-                  onClick={() => triggerRun(true)}
-                  className="flex items-center justify-center gap-2 rounded-lg border border-[#FB7185]/40 bg-[#FB7185]/10 px-4 py-2 text-xs font-medium text-[#FB7185] transition hover:bg-[#FB7185]/15 disabled:opacity-50"
-                >
-                  <ShieldAlert className="h-3.5 w-3.5" />
-                  Run Safety Demo (?stale=1)
-                </button>
-              </div>
-
-              <div className="mt-auto border-t border-slate-800/80 pt-3">
-                <a
-                  href={`${API_BASE}/portal`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex items-center justify-between rounded-lg px-2 py-1.5 text-[11px] text-[#94A3B8] transition hover:bg-slate-800/40 hover:text-[#F1F5F9]"
-                >
-                  <span>Synthetic Sales Portal</span>
-                  <ExternalLink className="h-3 w-3" />
-                </a>
-                <div className="mt-1 flex items-center justify-between px-2 font-mono text-[10px] text-slate-500">
-                  <span>MCP: OFF</span>
-                  <span>LLM Calls: 0</span>
-                </div>
-              </div>
-            </aside>
-          ) : (
+          <div className="flex flex-col gap-2">
             <button
               type="button"
-              onClick={() => setLeftOpen(true)}
-              className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-[#0D111B] text-[#94A3B8] hover:text-[#F1F5F9] lg:flex"
-              title="Expand Workflow Controls"
+              disabled={running}
+              onClick={() => triggerRun(false)}
+              className="flex items-center justify-center gap-2 rounded-lg bg-sky-400 px-4 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-sky-500/25 transition hover:bg-sky-300 disabled:opacity-50"
             >
-              <PanelLeftOpen className="h-4 w-4" />
+              <Play className="h-3.5 w-3.5 fill-current" />
+              {running ? "Executing..." : "Run Workflow"}
             </button>
-          )}
-
-          {/* Center — Spatial 3D Workflow Canvas */}
-          <main className="min-w-0 flex-1">
-            <SpatialDag3D
-              nodes={WIR_NODES}
-              edges={WIR_EDGES}
-              selectedNodeId={selectedNode.node_id}
-              onSelectNode={setSelectedNode}
-              nodeStatuses={nodeStatuses}
-              runOriginMode={runOriginMode}
-              isReplaying={isReplaying}
-              onReplay={() =>
+            <button
+              type="button"
+              disabled={running}
+              onClick={() => triggerRun(true)}
+              className="flex items-center justify-center gap-2 rounded-lg border border-rose-400/40 bg-rose-500/15 px-4 py-2 text-xs font-medium text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-50"
+            >
+              <ShieldAlert className="h-3.5 w-3.5" />
+              Run Safety Demo (?stale=1)
+            </button>
+            <button
+              type="button"
+              disabled={isReplaying}
+              onClick={() =>
                 animateOutcome(
                   receipt?.fault_attribution === "SOURCE_EXPORT_CORRUPT" ? 3 : null,
                   "replay"
                 )
               }
-            />
-          </main>
+              className="flex items-center justify-center gap-2 rounded-lg border border-white/15 bg-white/5 px-4 py-1.5 text-[11px] font-medium text-slate-200 transition hover:bg-white/10 disabled:opacity-50"
+            >
+              <RotateCcw className="h-3 w-3" />
+              {isReplaying ? "Replaying..." : "Replay in 3D"}
+            </button>
+          </div>
 
-          {/* Right Panel — Contextual Inspector & Verification Receipt */}
-          {rightOpen ? (
-            <aside className="flex w-full shrink-0 flex-col gap-4 rounded-2xl border border-slate-800/80 bg-[#0D111B] p-4 lg:w-80">
+          <div className="flex items-center justify-between border-t border-white/10 pt-2.5 text-[11px] text-slate-400">
+            <a
+              href={`${API_BASE}/portal`}
+              target="_blank"
+              rel="noreferrer"
+              className="flex items-center gap-1 hover:text-white"
+            >
+              Portal <ExternalLink className="h-3 w-3" />
+            </a>
+            <span className="font-mono text-[10px]">MCP: OFF · LLM: 0</span>
+          </div>
+        </aside>
+      )}
+
+      {/* Right Floating Spatial Glass Dock — Inspector & Receipt */}
+      {!cinemaMode && (
+        <aside className={`fixed right-3 top-20 z-20 hidden max-h-[calc(100vh-140px)] w-80 flex-col gap-3 overflow-y-auto p-4 lg:flex ${GLASS_PANEL}`}>
+          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
+            Inspector &amp; Receipt
+          </h2>
+
+          {statusNote && (
+            <div className="rounded-xl border border-sky-400/35 bg-sky-500/15 p-3 text-xs text-sky-200">
+              {statusNote}
+            </div>
+          )}
+
+          {errorMsg && (
+            <div className="rounded-xl border border-rose-400/40 bg-rose-500/15 p-3 text-xs text-rose-200">
+              {errorMsg}
+            </div>
+          )}
+
+          {receipt ? (
+            <div
+              className={`rounded-xl border p-3.5 text-xs ${
+                receipt.state === "SUCCEEDED"
+                  ? "border-emerald-400/40 bg-emerald-500/10"
+                  : "border-rose-400/40 bg-rose-500/10"
+              }`}
+            >
               <div className="flex items-center justify-between">
-                <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[#94A3B8]">
-                  Inspector &amp; Receipt
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => setRightOpen(false)}
-                  className="rounded p-1 text-slate-500 hover:bg-slate-800 hover:text-[#F1F5F9]"
-                  title="Collapse panel"
-                >
-                  <PanelRightClose className="h-3.5 w-3.5" />
-                </button>
-              </div>
-
-              {/* Verification Receipt */}
-              {statusNote && (
-                <div className="rounded-xl border border-[#7C9CFF]/30 bg-[#7C9CFF]/10 p-3 text-xs text-[#7C9CFF]">
-                  {statusNote}
-                </div>
-              )}
-
-              {errorMsg && (
-                <div className="rounded-xl border border-[#FB7185]/40 bg-[#FB7185]/10 p-3 text-xs text-[#FB7185]">
-                  {errorMsg}
-                </div>
-              )}
-
-              {receipt ? (
-                <div
-                  className={`rounded-xl border p-3.5 text-xs ${
-                    receipt.state === "SUCCEEDED"
-                      ? "border-[#34D399]/40 bg-[#34D399]/5"
-                      : "border-[#FB7185]/40 bg-[#FB7185]/5"
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 font-semibold text-[#F1F5F9]">
-                      {receipt.state === "SUCCEEDED" ? (
-                        <CheckCircle2 className="h-4 w-4 text-[#34D399]" />
-                      ) : (
-                        <XCircle className="h-4 w-4 text-[#FB7185]" />
-                      )}
-                      {receipt.state === "SUCCEEDED" ? "Published" : "Blocked"}
-                    </span>
-                    <span className="font-mono text-[10px] text-[#94A3B8]">
-                      {receipt.evidence_level || "—"}
-                    </span>
-                  </div>
-                  <div className="mt-2.5 space-y-1 font-mono text-[10px] text-[#94A3B8]">
-                    <div>run_id: {receipt.run_id}</div>
-                    {receipt.fault_attribution && (
-                      <div className="text-[#FB7185]">
-                        fault: {receipt.fault_attribution} ({receipt.error_code})
-                      </div>
-                    )}
-                    {receipt.message && (
-                      <div className="font-sans text-[11px] text-[#F1F5F9]/90">
-                        {receipt.message}
-                      </div>
-                    )}
-                    {receipt.row_count !== undefined && (
-                      <div>
-                        rows: {receipt.row_count} · total_paise: {receipt.total_paise}
-                      </div>
-                    )}
-                    {receipt.formula_state && (
-                      <div>formula_state: {receipt.formula_state}</div>
-                    )}
-                  </div>
-                  {receipt.download_url && (
-                    <button
-                      type="button"
-                      onClick={handleDownloadArtifact}
-                      className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg bg-[#34D399] px-3 py-2 text-xs font-semibold text-[#07090F] transition hover:brightness-110"
-                    >
-                      <Download className="h-3.5 w-3.5" />
-                      Download Verified .xlsx
-                    </button>
+                <span className="flex items-center gap-1.5 font-semibold text-white">
+                  {receipt.state === "SUCCEEDED" ? (
+                    <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+                  ) : (
+                    <XCircle className="h-4 w-4 text-rose-400" />
                   )}
-                </div>
-              ) : (
-                <div className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-[11px] text-slate-500">
-                  <ShieldCheck className="mx-auto mb-1.5 h-4 w-4 text-slate-600" />
-                  Awaiting validated runtime receipt.
-                </div>
-              )}
-
-              {/* Selected Node Details */}
-              <div className="rounded-xl border border-slate-800 bg-[#131925] p-3.5 text-xs">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold text-[#F1F5F9]">
-                    {selectedNode.shortLabel}
-                  </span>
-                  <span className="rounded bg-[#07090F] px-1.5 py-0.5 font-mono text-[10px] text-[#64E8D5]">
-                    {nodeStatuses[selectedNode.node_id] || "idle"}
-                  </span>
-                </div>
-                <div className="mt-0.5 font-mono text-[10px] text-[#7C9CFF]">
-                  {selectedNode.op}
-                </div>
-
-                <dl className="mt-3 space-y-2 text-[11px]">
-                  <div>
-                    <dt className="text-[10px] uppercase tracking-wider text-slate-500">Inputs</dt>
-                    <dd className="font-mono text-[#94A3B8]">{selectedNode.inputs.join(", ")}</dd>
+                  {receipt.state === "SUCCEEDED" ? "Published" : "Blocked"}
+                </span>
+                <span className="font-mono text-[10px] text-slate-300">
+                  {receipt.evidence_level || "—"}
+                </span>
+              </div>
+              <div className="mt-2 space-y-1 font-mono text-[10px] text-slate-300">
+                <div>run_id: {receipt.run_id}</div>
+                {receipt.fault_attribution && (
+                  <div className="text-rose-300">
+                    fault: {receipt.fault_attribution} ({receipt.error_code})
                   </div>
+                )}
+                {receipt.row_count !== undefined && (
                   <div>
-                    <dt className="text-[10px] uppercase tracking-wider text-slate-500">Outputs</dt>
-                    <dd className="font-mono text-[#94A3B8]">{selectedNode.outputs.join(", ")}</dd>
+                    rows: {receipt.row_count} · total_paise: {receipt.total_paise}
                   </div>
-                  <div>
-                    <dt className="text-[10px] uppercase tracking-wider text-slate-500">Permissions</dt>
-                    <dd className="font-mono text-[#94A3B8]">{selectedNode.permissions.join(", ")}</dd>
-                  </div>
-                  <div>
-                    <dt className="text-[10px] uppercase tracking-wider text-slate-500">Guards</dt>
-                    <dd className="font-mono text-[#94A3B8]">
-                      pre: {selectedNode.preconditions.join(", ")} · post:{" "}
-                      {selectedNode.postconditions.join(", ")}
-                    </dd>
-                  </div>
-                </dl>
-
+                )}
+                {receipt.formula_state && <div>formula: {receipt.formula_state}</div>}
+              </div>
+              {receipt.download_url && (
                 <button
                   type="button"
-                  onClick={() => setShowRawJson((prev) => !prev)}
-                  className="mt-3 flex w-full items-center justify-between border-t border-slate-800 pt-2.5 text-[11px] text-[#94A3B8] hover:text-[#F1F5F9]"
+                  onClick={handleDownloadArtifact}
+                  className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg bg-emerald-400 px-3 py-2 text-xs font-bold text-slate-950 transition hover:bg-emerald-300"
                 >
-                  <span>Raw WIR Node JSON</span>
-                  <ChevronRight
-                    className={`h-3.5 w-3.5 transition ${showRawJson ? "rotate-90" : ""}`}
-                  />
+                  <Download className="h-3.5 w-3.5" />
+                  Download Verified .xlsx
                 </button>
-                {showRawJson && (
-                  <pre className="mt-2 max-h-40 overflow-auto rounded-lg border border-slate-800 bg-[#07090F] p-2 font-mono text-[10px] text-[#94A3B8]">
-                    {JSON.stringify(selectedNode, null, 2)}
-                  </pre>
-                )}
-              </div>
-            </aside>
+              )}
+            </div>
           ) : (
+            <div className="rounded-xl border border-dashed border-white/15 p-3.5 text-center text-[11px] text-slate-400">
+              <ShieldCheck className="mx-auto mb-1 h-4 w-4 text-slate-500" />
+              Awaiting validated runtime receipt.
+            </div>
+          )}
+
+          <div className="rounded-xl border border-white/10 bg-slate-950/60 p-3 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-white">{selectedNode.shortLabel}</span>
+              <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-emerald-300">
+                {nodeStatuses[selectedNode.node_id] || "idle"}
+              </span>
+            </div>
+            <div className="mt-0.5 font-mono text-[10px] text-sky-300">{selectedNode.op}</div>
+            <div className="mt-2.5 space-y-1.5 font-mono text-[10px] text-slate-300">
+              <div>in: {selectedNode.inputs.join(", ")}</div>
+              <div>out: {selectedNode.outputs.join(", ")}</div>
+              <div>perm: {selectedNode.permissions.join(", ")}</div>
+            </div>
             <button
               type="button"
-              onClick={() => setRightOpen(true)}
-              className="hidden h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-800 bg-[#0D111B] text-[#94A3B8] hover:text-[#F1F5F9] lg:flex"
-              title="Expand Inspector"
+              onClick={() => setShowRawJson((p) => !p)}
+              className="mt-2.5 flex w-full items-center justify-between border-t border-white/10 pt-2 text-[11px] text-slate-400 hover:text-white"
             >
-              <PanelRightOpen className="h-4 w-4" />
+              <span>Raw WIR JSON</span>
+              <ChevronRight className={`h-3.5 w-3.5 transition ${showRawJson ? "rotate-90" : ""}`} />
             </button>
-          )}
-        </div>
+            {showRawJson && (
+              <pre className="mt-2 max-h-36 overflow-auto rounded-lg bg-slate-950/90 p-2 font-mono text-[10px] text-slate-300">
+                {JSON.stringify(selectedNode, null, 2)}
+              </pre>
+            )}
+          </div>
+        </aside>
+      )}
 
-        {/* Bottom Panel — Execution Timeline */}
-        <ExecutionTimeline
-          events={timeline}
-          expanded={timelineOpen}
-          onToggle={() => setTimelineOpen((prev) => !prev)}
-        />
-      </div>
+      {/* Bottom Floating Timeline */}
+      {!cinemaMode && (
+        <div className="fixed bottom-3 left-3 right-3 z-20 mx-auto max-w-2xl">
+          <div className={GLASS_PANEL}>
+            <ExecutionTimeline
+              events={timeline}
+              expanded={timelineOpen}
+              onToggle={() => setTimelineOpen((prev) => !prev)}
+            />
+          </div>
+        </div>
+      )}
 
       <CommandPalette
         open={paletteOpen}
@@ -643,7 +593,6 @@ export default function WorkbenchPage() {
         onOpenBenchmarks={() => setBenchOpen(true)}
         onDownloadArtifact={receipt?.download_url ? handleDownloadArtifact : null}
       />
-
       <BenchmarkModal open={benchOpen} onClose={() => setBenchOpen(false)} />
     </div>
   );
