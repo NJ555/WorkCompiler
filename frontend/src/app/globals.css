@@ -2,7 +2,60 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --bg-canvas: #07090f;
+  --bg-secondary: #0d111b;
+  --bg-elevated: #131925;
+  --accent-primary: #7c9cff;
+  --accent-secondary: #64e8d5;
+  --text-primary: #f1f5f9;
+  --text-secondary: #94a3b8;
+  --state-verified: #34d399;
+  --state-blocked: #fb7185;
+  --state-warning: #fbbf24;
+}
+
 body {
-  background-color: #0b1120;
-  color: #f8fafc;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
+}
+
+code,
+pre,
+.font-mono {
+  font-family: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, monospace;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+.spatial-grid {
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+/* Thin precision scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.2);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.35);
 }
