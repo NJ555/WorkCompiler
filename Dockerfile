@@ -10,7 +10,10 @@ COPY pyproject.toml ./
 COPY workcompiler ./workcompiler
 COPY fixtures ./fixtures
 
-RUN pip install --no-cache-dir . \
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libatomic1 ca-certificates \
+    && rm -rf /var/lib/apt/lists/* \
+    && pip install --no-cache-dir . \
     && playwright install --with-deps chromium
 
 EXPOSE 8000
