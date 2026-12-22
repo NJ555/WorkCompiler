@@ -4,6 +4,10 @@
 
 **WorkCompiler** is a local-first, deterministic cross-application workflow compiler (PRD v3.1) for recurring browser-to-Excel reporting. Normal executions run with **zero runtime LLM calls**, **MCP and external AI disabled by default**, independent `E1`–`E3` verification, fenced concurrency, and atomic no-overwrite publication.
 
+## Live Deployment
+- **Frontend Workbench (Vercel):** https://workcompiler.vercel.app
+- **Backend Control Plane & Portal (Render):** https://workcompiler-api.onrender.com (health: `/health`, synthetic portal: `/portal`)
+
 ## Quickstart
 
 ```powershell

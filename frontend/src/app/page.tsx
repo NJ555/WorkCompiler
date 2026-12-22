@@ -82,6 +82,7 @@ const WIR_NODES: WIRNodeView[] = [
 export default function WorkbenchPage() {
   const [selectedNode, setSelectedNode] = useState<WIRNodeView>(WIR_NODES[0]);
   const [running, setRunning] = useState(false);
+  const [statusNote, setStatusNote] = useState<string | null>(null);
   const [token, setToken] = useState("dev-local-token");
   const [receipt, setReceipt] = useState<RunReceipt | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -89,6 +90,9 @@ export default function WorkbenchPage() {
   async function triggerDemo(stale: boolean) {
     setRunning(true);
     setErrorMsg(null);
+    setStatusNote("Waking Render cloud worker (~40s on cold start) and executing workflow...");
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 90000);
     try {
       const portalUrl = stale
         ? `${API_BASE}/portal?stale=1`
@@ -97,6 +101,7 @@ export default function WorkbenchPage() {
         `${API_BASE}/v1/workflows/wf_sales_west/versions/1/runs`,
         {
           method: "POST",
+          signal: controller.signal,
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${token}`,
@@ -111,19 +116,24 @@ export default function WorkbenchPage() {
       );
       if (!resp.ok) {
         const text = await resp.text();
-        setErrorMsg(`HTTP ${resp.status}: ${text}`);
+        setErrorMsg(`HTTP ${resp.status} (${resp.statusText}): ${text || "Empty error body"}`);
         setReceipt(null);
       } else {
         const data = (await resp.json()) as RunReceipt;
         setReceipt(data);
       }
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : "Unable to reach WorkCompiler backend."
-      );
+      if (err instanceof DOMException && err.name === "AbortError") {
+        setErrorMsg("Request timed out after 90s while waiting for the cloud worker.");
+      } else {
+        const detail = err instanceof Error ? err.message : String(err);
+        setErrorMsg(
+          `Network/CORS error calling ${API_BASE}: ${detail}. Verify the backend is awake (/health) and CORS allows this origin.`
+        );
+      }
     } finally {
+      clearTimeout(timer);
+      setStatusNote(null);
       setRunning(false);
     }
   }
@@ -252,6 +262,12 @@ export default function WorkbenchPage() {
           <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-400">
             3. Verification Receipt &amp; Benchmarks
           </h2>
+
+          {statusNote && (
+            <div className="mb-3 rounded-lg border border-sky-700/60 bg-sky-950/40 p-3 text-xs text-sky-200">
+              {statusNote}
+            </div>
+          )}
 
           {errorMsg && (
             <div className="mb-3 rounded-lg border border-rose-700/60 bg-rose-950/40 p-3 text-xs text-rose-200">

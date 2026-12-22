@@ -91,9 +91,18 @@ def create_app(
     app.state.staging_root = staging_root
     app.state.artifacts = artifacts
 
-    env_origins = os.environ.get("ALLOWED_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000")
-    default_origins = [o.strip() for o in env_origins.split(",") if o.strip()]
-    cors_origins = allowed_origins if allowed_origins is not None else default_origins
+    env_origins = os.environ.get(
+        "ALLOWED_ORIGINS",
+        "http://localhost:3000,http://127.0.0.1:3000,https://workcompiler.vercel.app",
+    )
+    default_origins = [o.strip().rstrip("/") for o in env_origins.split(",") if o.strip()]
+    if "https://workcompiler.vercel.app" not in default_origins:
+        default_origins.append("https://workcompiler.vercel.app")
+    cors_origins = (
+        [o.strip().rstrip("/") for o in allowed_origins if o.strip()]
+        if allowed_origins is not None
+        else default_origins
+    )
     app.add_middleware(
         CORSMiddleware,
         allow_origins=cors_origins,
@@ -243,16 +252,19 @@ def create_app(
             return run_receipts[run_id]
 
         portal_url = req.portal_url or f"{str(request.base_url).rstrip('/')}/portal"
-        receipt = coord.execute_run(
-            run_id,
-            staging_dir=staging_root,
-            output_dir=output_root,
-            month=req.month,
-            region=req.region,
-            portal_url=portal_url,
-            allow_empty_report=req.allow_empty_report,
-            headless=req.headless,
-        )
+        try:
+            receipt = coord.execute_run(
+                run_id,
+                staging_dir=staging_root,
+                output_dir=output_root,
+                month=req.month,
+                region=req.region,
+                portal_url=portal_url,
+                allow_empty_report=req.allow_empty_report,
+                headless=req.headless,
+            )
+        except KeyError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
 
         if receipt.get("state") == "SUCCEEDED" and receipt.get("published_path"):
             artifact_id = f"art_{uuid.uuid4().hex[:16]}"
@@ -316,6 +328,53 @@ def create_app(
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return diff_wir_plans(plan_a, plan_b)
+
+    # Seed the reference demo workflow (`wf_sales_west` v1) on fresh ephemeral storage
+    try:
+        coord.get_revision_plan("wf_sales_west", 1)
+    except KeyError:
+        from .models import Locator
+
+        seed_origin = os.environ.get(
+            "WORKC_PORTAL_ORIGIN", "https://workcompiler-api.onrender.com"
+        ).rstrip("/")
+        seed_events = [
+            RecordingEvent(
+                session_id="seed_demo",
+                seq=1,
+                source="chrome_mv3",
+                origin=seed_origin,
+                kind="DOM_SELECT",
+                locator=Locator(primary_css="#month-select", label_text="Month"),
+                payload={"value": "2026-04"},
+            ),
+            RecordingEvent(
+                session_id="seed_demo",
+                seq=2,
+                source="chrome_mv3",
+                origin=seed_origin,
+                kind="DOM_SELECT",
+                locator=Locator(primary_css="#region-select", label_text="Region"),
+                payload={"value": "West"},
+            ),
+        ]
+        seed_plan = compile_reporting_workflow(
+            seed_events,
+            workflow_id="wf_sales_west",
+            slug="sales-west",
+            revision=1,
+            target_dir=str(output_root),
+            portal_origin=seed_origin,
+            confirmed_params={"month": True, "region": True},
+            minimum_evidence_level=EvidenceLevel.E3_INDEPENDENT_PORTAL,
+        )
+        origins = list(seed_plan.declarative_permissions.get("origins", []))
+        for extra in ("http://127.0.0.1:8000", "http://localhost:8000", "https://workcompiler-api.onrender.com"):
+            if extra not in origins:
+                origins.append(extra)
+        seed_plan.declarative_permissions["origins"] = origins
+        coord.save_draft_revision(seed_plan)
+        coord.publish_revision("wf_sales_west", 1)
 
     return app
 
