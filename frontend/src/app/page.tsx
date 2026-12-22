@@ -1,17 +1,13 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { BenchmarkModal } from "@/components/BenchmarkModal";
+import { CommandPalette } from "@/components/CommandPalette";
+import { Dag3DCanvas } from "@/components/Dag3DCanvas";
+import { PLAN_SHA256_DISPLAY, WIR_NODES, type WIRNodeDef } from "@/lib/wirData";
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
-
-interface WIRNodeView {
-  node_id: string;
-  op: string;
-  preconditions: string[];
-  postconditions: string[];
-  permissions: string[];
-}
 
 interface RunReceipt {
   run_id: string;
@@ -27,70 +23,66 @@ interface RunReceipt {
   download_url?: string;
 }
 
-const WIR_NODES: WIRNodeView[] = [
-  {
-    node_id: "n01_apply_filters",
-    op: "browser.apply_filters",
-    preconditions: ["origin_in_grants", "session_authenticated"],
-    postconditions: ["view_filters_match_inputs"],
-    permissions: ["origin:portal"],
-  },
-  {
-    node_id: "n02_capture_evidence",
-    op: "browser.capture_portal_evidence",
-    preconditions: ["view_filters_match_inputs"],
-    postconditions: ["portal_evidence_has_count_and_total"],
-    permissions: ["origin:portal"],
-  },
-  {
-    node_id: "n03_export_and_stage_csv",
-    op: "browser.download_and_stage",
-    preconditions: ["download_id_tracked"],
-    postconditions: ["staged_file_exists_non_empty"],
-    permissions: ["origin:portal", "fs_write:${RUN_STAGING}"],
-  },
-  {
-    node_id: "n04_validate_source_export",
-    op: "verify.validate_source_artifact",
-    preconditions: ["staged_file_exists_non_empty"],
-    postconditions: ["source_integrity_verified"],
-    permissions: ["fs_read:${RUN_STAGING}"],
-  },
-  {
-    node_id: "n05_transform_excel_tier_a",
-    op: "excel.tier_a.aggregate_and_build",
-    preconditions: ["source_integrity_verified"],
-    postconditions: ["staged_workbook_written"],
-    permissions: ["fs_read:${RUN_STAGING}", "fs_write:${RUN_STAGING}"],
-  },
-  {
-    node_id: "n06_independent_verify_output",
-    op: "verify.reconcile_workbook",
-    preconditions: ["staged_workbook_written"],
-    postconditions: ["all_invariants_passed"],
-    permissions: ["fs_read:${RUN_STAGING}"],
-  },
-  {
-    node_id: "n07_atomic_publish",
-    op: "publish.atomic_no_overwrite",
-    preconditions: ["all_invariants_passed", "valid_worker_fence"],
-    postconditions: ["target_committed_no_overwrite"],
-    permissions: ["fs_write:output_dir"],
-  },
-];
-
 export default function WorkbenchPage() {
-  const [selectedNode, setSelectedNode] = useState<WIRNodeView>(WIR_NODES[0]);
+  const [selectedNode, setSelectedNode] = useState<WIRNodeDef>(WIR_NODES[0]);
   const [running, setRunning] = useState(false);
   const [statusNote, setStatusNote] = useState<string | null>(null);
   const [token, setToken] = useState("dev-local-token");
   const [receipt, setReceipt] = useState<RunReceipt | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [benchOpen, setBenchOpen] = useState(false);
+
+  const [activeStepIndex, setActiveStepIndex] = useState(-1);
+  const [haltedAtIndex, setHaltedAtIndex] = useState<number | null>(null);
+  const [isReplaying, setIsReplaying] = useState(false);
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+      } else if (e.key === "Escape") {
+        setPaletteOpen(false);
+        setBenchOpen(false);
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const replayExecution = useCallback((haltAt: number | null) => {
+    setIsReplaying(true);
+    setHaltedAtIndex(null);
+    setActiveStepIndex(0);
+    const stopIdx = haltAt !== null ? haltAt : WIR_NODES.length - 1;
+    let current = 0;
+    const interval = window.setInterval(() => {
+      if (current >= stopIdx) {
+        window.clearInterval(interval);
+        setActiveStepIndex(stopIdx);
+        if (haltAt !== null) {
+          setHaltedAtIndex(haltAt);
+          setSelectedNode(WIR_NODES[haltAt]);
+        }
+        setIsReplaying(false);
+        return;
+      }
+      current += 1;
+      setActiveStepIndex(current);
+      setSelectedNode(WIR_NODES[current]);
+    }, 280);
+  }, []);
+
   async function triggerDemo(stale: boolean) {
     setRunning(true);
     setErrorMsg(null);
-    setStatusNote("Waking Render cloud worker (~40s on cold start) and executing workflow...");
+    setHaltedAtIndex(null);
+    setActiveStepIndex(0);
+    setStatusNote(
+      "Waking Render cloud worker (~40s on cold start) and executing workflow..."
+    );
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 90000);
     try {
@@ -116,15 +108,26 @@ export default function WorkbenchPage() {
       );
       if (!resp.ok) {
         const text = await resp.text();
-        setErrorMsg(`HTTP ${resp.status} (${resp.statusText}): ${text || "Empty error body"}`);
+        setErrorMsg(
+          `HTTP ${resp.status} (${resp.statusText}): ${text || "Empty error body"}`
+        );
         setReceipt(null);
+        setActiveStepIndex(-1);
       } else {
         const data = (await resp.json()) as RunReceipt;
         setReceipt(data);
+        if (data.fault_attribution === "SOURCE_EXPORT_CORRUPT") {
+          replayExecution(3); // n04_validate_source_export
+        } else if (data.state === "SUCCEEDED") {
+          replayExecution(null);
+        }
       }
     } catch (err) {
+      setActiveStepIndex(-1);
       if (err instanceof DOMException && err.name === "AbortError") {
-        setErrorMsg("Request timed out after 90s while waiting for the cloud worker.");
+        setErrorMsg(
+          "Request timed out after 90s while waiting for the cloud worker."
+        );
       } else {
         const detail = err instanceof Error ? err.message : String(err);
         setErrorMsg(
@@ -138,66 +141,92 @@ export default function WorkbenchPage() {
     }
   }
 
+  function handleDownloadArtifact() {
+    if (!receipt?.download_url) return;
+    window.open(`${API_BASE}${receipt.download_url}`, "_blank", "noreferrer");
+  }
+
   return (
-    <main className="mx-auto max-w-7xl px-6 py-8">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-800 pb-4">
+    <main className="mx-auto max-w-7xl px-5 py-7">
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-slate-50">
+          <h1 className="bg-gradient-to-r from-slate-50 via-sky-200 to-emerald-200 bg-clip-text text-2xl font-bold tracking-tight text-transparent">
             WorkCompiler Workbench
           </h1>
-          <p className="text-sm text-slate-400">
-            Demonstrate once. Compile into an inspectable WIR DAG. Verify every
-            output.
+          <p className="text-xs text-slate-400">
+            Demonstrate once. Compile into an inspectable 3D WIR DAG. Verify
+            every output.
           </p>
         </div>
-        <div className="flex items-center gap-2 text-xs">
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            className="flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-slate-300 transition hover:border-sky-500/60 hover:text-sky-200"
+          >
+            <span>Command Palette</span>
+            <kbd className="rounded bg-slate-800 px-1.5 py-0.5 font-mono text-[10px] text-slate-400">
+              Ctrl+K
+            </kbd>
+          </button>
+          <button
+            type="button"
+            onClick={() => setBenchOpen(true)}
+            className="rounded-lg border border-violet-700/60 bg-violet-950/50 px-3 py-1.5 font-medium text-violet-200 transition hover:bg-violet-900/50"
+          >
+            120-Case Benchmarks
+          </button>
           <span className="rounded-full border border-emerald-700/60 bg-emerald-950/60 px-3 py-1 text-emerald-300">
-            MCP: OFF (default)
+            MCP: OFF
           </span>
           <span className="rounded-full border border-sky-700/60 bg-sky-950/60 px-3 py-1 text-sky-300">
-            Runtime LLM Calls: 0
+            LLM Calls: 0
           </span>
         </div>
       </header>
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        {/* Pane 1: Workflow Library & Demo Runner */}
-        <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-400">
-            1. Workflow Library &amp; Demo Runner
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+        {/* Left Pane: Workflow Library & Demo Runner */}
+        <section className="space-y-4 rounded-2xl border border-slate-800/80 bg-slate-900/70 p-5 lg:col-span-3">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Workflow Runner
           </h2>
-          <div className="mb-4 rounded-lg border border-slate-800 bg-slate-950 p-3">
-            <div className="font-semibold text-slate-100">
-              sales-west (wf_sales_west v1)
+          <div className="rounded-xl border border-slate-800 bg-slate-950 p-3">
+            <div className="text-sm font-semibold text-slate-100">
+              sales-west (v1)
             </div>
-            <div className="mt-1 text-xs text-slate-400">
-              Monthly Sales by Region &middot; wir.v3.1 &middot; Atomic
-              No-Overwrite
+            <div className="mt-1 text-[11px] text-slate-400">
+              {PLAN_SHA256_DISPLAY}
             </div>
           </div>
 
-          <label className="mb-1 block text-xs text-slate-400">
-            API Bearer Token
-          </label>
-          <input
-            type="password"
-            value={token}
-            onChange={(e) => setToken(e.target.value)}
-            className="mb-4 w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
-          />
+          <div>
+            <label className="mb-1 block text-xs text-slate-400">
+              API Bearer Token
+            </label>
+            <input
+              type="password"
+              value={token}
+              onChange={(e) => setToken(e.target.value)}
+              className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-slate-100 outline-none focus:border-sky-500"
+            />
+          </div>
 
           <div className="flex flex-col gap-2.5">
             <button
+              type="button"
               disabled={running}
               onClick={() => triggerDemo(false)}
-              className="rounded-lg bg-sky-500 px-4 py-2.5 text-sm font-semibold text-slate-950 hover:bg-sky-400 disabled:opacity-50"
+              className="rounded-lg bg-gradient-to-r from-sky-500 to-emerald-400 px-4 py-2.5 text-xs font-bold text-slate-950 shadow-lg shadow-sky-500/20 transition hover:brightness-110 disabled:opacity-50"
             >
               {running ? "Running..." : "Run 2026-04 / West (E3 Verified)"}
             </button>
             <button
+              type="button"
               disabled={running}
               onClick={() => triggerDemo(true)}
-              className="rounded-lg border border-amber-500/60 bg-amber-950/40 px-4 py-2.5 text-sm font-semibold text-amber-300 hover:bg-amber-900/40 disabled:opacity-50"
+              className="rounded-lg border border-amber-500/60 bg-amber-950/40 px-4 py-2.5 text-xs font-semibold text-amber-300 transition hover:bg-amber-900/40 disabled:opacity-50"
             >
               Run ?stale=1 (Test Safety Block)
             </button>
@@ -205,84 +234,93 @@ export default function WorkbenchPage() {
               href={`${API_BASE}/portal`}
               target="_blank"
               rel="noreferrer"
-              className="mt-1 text-center text-xs text-sky-400 hover:underline"
+              className="mt-1 text-center text-[11px] text-sky-400 hover:underline"
             >
               Open Synthetic Sales Portal &rarr;
             </a>
           </div>
         </section>
 
-        {/* Pane 2: Interactive WIR DAG & Step Inspector */}
-        <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-400">
-            2. Interactive WIR DAG (7 Nodes)
-          </h2>
-          <div className="space-y-2">
-            {WIR_NODES.map((node, idx) => {
-              const active = selectedNode.node_id === node.node_id;
-              return (
-                <button
-                  key={node.node_id}
-                  onClick={() => setSelectedNode(node)}
-                  className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition ${
-                    active
-                      ? "border-sky-500 bg-sky-950/50 text-sky-200"
-                      : "border-slate-800 bg-slate-950 text-slate-300 hover:border-slate-700"
-                  }`}
-                >
-                  <span>
-                    <strong className="mr-2 text-slate-500">0{idx + 1}</strong>
-                    {node.node_id}
-                  </span>
-                  <span className="font-mono text-[11px] text-slate-400">
-                    {node.op}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          <div className="mt-4 rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs">
-            <div className="font-semibold text-sky-300">
-              {selectedNode.node_id}
-            </div>
-            <div className="mt-1 text-slate-400">
-              Pre: {selectedNode.preconditions.join(", ")}
-            </div>
-            <div className="mt-1 text-slate-400">
-              Post: {selectedNode.postconditions.join(", ")}
-            </div>
-            <div className="mt-1 text-slate-400">
-              Grants: {selectedNode.permissions.join(", ")}
-            </div>
-          </div>
+        {/* Center Pane: Interactive 3D Spatial WIR DAG */}
+        <section className="lg:col-span-5">
+          <Dag3DCanvas
+            nodes={WIR_NODES}
+            selectedNodeId={selectedNode.node_id}
+            onSelectNode={setSelectedNode}
+            activeStepIndex={activeStepIndex}
+            haltedAtIndex={haltedAtIndex}
+            isReplaying={isReplaying}
+            onReplay={() =>
+              replayExecution(
+                receipt?.fault_attribution === "SOURCE_EXPORT_CORRUPT" ? 3 : null
+              )
+            }
+          />
         </section>
 
-        {/* Pane 3: Verification Receipt & Benchmark Viewer */}
-        <section className="rounded-xl border border-slate-800 bg-slate-900/70 p-5">
-          <h2 className="mb-3 text-sm font-semibold uppercase tracking-wider text-slate-400">
-            3. Verification Receipt &amp; Benchmarks
+        {/* Right Pane: Node Inspector & Verification Receipt */}
+        <section className="space-y-4 rounded-2xl border border-slate-800/80 bg-slate-900/70 p-5 lg:col-span-4">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+            Node Inspector &amp; Receipt
           </h2>
 
+          <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-sky-300">
+                {selectedNode.shortLabel}
+              </span>
+              <span className="font-mono text-[10px] text-slate-500">
+                {selectedNode.op}
+              </span>
+            </div>
+            <div className="mt-2 space-y-1.5 text-[11px] text-slate-300">
+              <div>
+                <span className="text-slate-500">ID:</span>{" "}
+                <code className="text-slate-200">{selectedNode.node_id}</code>
+              </div>
+              <div>
+                <span className="text-slate-500">Inputs:</span>{" "}
+                {selectedNode.inputs.join(", ")}
+              </div>
+              <div>
+                <span className="text-slate-500">Outputs:</span>{" "}
+                {selectedNode.outputs.join(", ")}
+              </div>
+              <div>
+                <span className="text-slate-500">Pre:</span>{" "}
+                {selectedNode.preconditions.join(", ")}
+              </div>
+              <div>
+                <span className="text-slate-500">Post:</span>{" "}
+                {selectedNode.postconditions.join(", ")}
+              </div>
+              <div>
+                <span className="text-slate-500">Grants:</span>{" "}
+                {selectedNode.permissions.join(", ")}
+              </div>
+            </div>
+          </div>
+
           {statusNote && (
-            <div className="mb-3 rounded-lg border border-sky-700/60 bg-sky-950/40 p-3 text-xs text-sky-200">
+            <div className="rounded-lg border border-sky-700/60 bg-sky-950/40 p-3 text-xs text-sky-200">
               {statusNote}
             </div>
           )}
 
           {errorMsg && (
-            <div className="mb-3 rounded-lg border border-rose-700/60 bg-rose-950/40 p-3 text-xs text-rose-200">
+            <div className="rounded-lg border border-rose-700/60 bg-rose-950/40 p-3 text-xs text-rose-200">
               {errorMsg}
             </div>
           )}
 
           {receipt ? (
-            <div className="mb-4 rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs">
+            <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 text-xs">
               <div className="flex items-center justify-between">
-                <span className="font-mono text-slate-400">
+                <span className="font-mono text-[11px] text-slate-400">
                   {receipt.run_id}
                 </span>
                 <span
-                  className={`rounded px-2 py-0.5 font-semibold ${
+                  className={`rounded px-2 py-0.5 text-[10px] font-bold ${
                     receipt.state === "SUCCEEDED"
                       ? "bg-emerald-900/60 text-emerald-300"
                       : "bg-rose-900/60 text-rose-300"
@@ -291,7 +329,7 @@ export default function WorkbenchPage() {
                   {receipt.state}
                 </span>
               </div>
-              <div className="mt-2 space-y-1 text-slate-300">
+              <div className="mt-2 space-y-1 text-[11px] text-slate-300">
                 <div>Evidence: {receipt.evidence_level || "N/A"}</div>
                 {receipt.fault_attribution && (
                   <div className="text-amber-300">
@@ -311,30 +349,50 @@ export default function WorkbenchPage() {
               {receipt.download_url && (
                 <a
                   href={`${API_BASE}${receipt.download_url}`}
-                  className="mt-3 inline-block rounded bg-emerald-500 px-3 py-1.5 font-semibold text-slate-950 hover:bg-emerald-400"
+                  className="mt-3 inline-block rounded-lg bg-emerald-500 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-emerald-400"
                 >
                   Download Verified .xlsx
                 </a>
               )}
             </div>
           ) : (
-            <div className="mb-4 rounded-lg border border-dashed border-slate-800 p-4 text-center text-xs text-slate-500">
+            <div className="rounded-xl border border-dashed border-slate-800 p-4 text-center text-[11px] text-slate-500">
               Trigger a workflow run to inspect its E1–E3 verification receipt.
             </div>
           )}
 
-          <div className="rounded-lg border border-slate-800 bg-slate-950 p-3 text-xs">
-            <div className="mb-2 font-semibold text-slate-200">
-              Benchmark Suite Targets &amp; Results
+          <button
+            type="button"
+            onClick={() => setBenchOpen(true)}
+            className="w-full rounded-xl border border-slate-800 bg-slate-950 p-3 text-left text-[11px] text-slate-400 transition hover:border-violet-500/50 hover:text-slate-200"
+          >
+            <div className="font-semibold text-violet-300">
+              View 120-Case Benchmark &amp; ML Calibration &rarr;
             </div>
-            <p className="text-slate-400">
-              120-case reproducible benchmark (50 valid normal, 25 UI-drift, 30
-              hazardous, 15 suspicious-but-legitimate) recorded in{" "}
-              <code className="text-sky-300">benchmarks/RESULTS.md</code>.
-            </p>
-          </div>
+            <div className="mt-0.5">
+              50/50 normal · 25/25 drift · 30/30 blocked · 15/15 edge
+            </div>
+          </button>
         </section>
       </div>
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        nodes={WIR_NODES}
+        onRunE3={() => triggerDemo(false)}
+        onRunStale={() => triggerDemo(true)}
+        onReplay={() =>
+          replayExecution(
+            receipt?.fault_attribution === "SOURCE_EXPORT_CORRUPT" ? 3 : null
+          )
+        }
+        onSelectNode={setSelectedNode}
+        onOpenBenchmarks={() => setBenchOpen(true)}
+        onDownloadArtifact={receipt?.download_url ? handleDownloadArtifact : null}
+      />
+
+      <BenchmarkModal open={benchOpen} onClose={() => setBenchOpen(false)} />
     </main>
   );
 }
