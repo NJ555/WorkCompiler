@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
+import { StudioProvider } from "@/components/StudioContext";
 import "./globals.css";
 
 const inter = Inter({
@@ -15,9 +16,9 @@ const jetbrainsMono = JetBrains_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "WorkCompiler — Deterministic Workflow Workbench",
+  title: "WorkCompiler — The Verification Studio",
   description:
-    "Cross-Application Deterministic Workflow Compiler (PRD v3.1). Demonstrate once. Compile to WIR. Verify every output.",
+    "Deterministic workflow compiler that converts bounded demonstrations into typed WIR contracts, executes approved operations, independently verifies outputs, and publishes safely.",
 };
 
 export default function RootLayout({
@@ -27,8 +28,8 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className={`${inter.variable} ${jetbrainsMono.variable}`}>
-      <body className="min-h-screen bg-[#07090F] font-sans text-[#F1F5F9] antialiased selection:bg-[#7C9CFF]/30 selection:text-[#F1F5F9]">
-        {children}
+      <body className="studio-body">
+        <StudioProvider>{children}</StudioProvider>
       </body>
     </html>
   );

@@ -5,7 +5,13 @@ services:
     plan: free
     healthCheckPath: /health
     envVars:
+      - key: WORKC_ENV
+        value: production
       - key: WORKC_DATA_DIR
         value: /tmp/workc_data
       - key: WORKC_API_TOKEN
         generateValue: true
+      - key: ALLOWED_ORIGINS
+        value: https://workcompiler.vercel.app
+      - key: WORKC_PORTAL_ORIGIN
+        value: https://workcompiler-api.onrender.com
