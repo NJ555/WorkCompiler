@@ -148,6 +148,15 @@ class Coordinator:
                     updated_at TEXT NOT NULL,
                     FOREIGN KEY (run_id) REFERENCES runs(run_id)
                 );
+
+                CREATE TABLE IF NOT EXISTS run_receipts (
+                    run_id TEXT PRIMARY KEY,
+                    receipt_json TEXT NOT NULL,
+                    artifact_id TEXT UNIQUE,
+                    published_path TEXT,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (run_id) REFERENCES runs(run_id)
+                );
                 """
             )
 
@@ -232,6 +241,36 @@ class Coordinator:
             if row is None:
                 raise KeyError(f"Revision not found: {workflow_id} v{revision}")
             return WIRPlan.model_validate_json(row["plan_json"])
+
+    def list_revisions(self) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT workflow_id, revision, slug, state, plan_sha256, plan_json, created_at, published_at
+                FROM workflow_revisions
+                ORDER BY workflow_id ASC, revision DESC
+                """
+            ).fetchall()
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            plan = json.loads(row["plan_json"])
+            results.append(
+                {
+                    "workflow_id": row["workflow_id"],
+                    "revision": int(row["revision"]),
+                    "slug": row["slug"],
+                    "state": row["state"],
+                    "plan_sha256": row["plan_sha256"],
+                    "node_count": len(plan.get("nodes", [])),
+                    "minimum_evidence_level": plan.get("verification_rules", {}).get(
+                        "minimum_evidence_level"
+                    ),
+                    "publish_mode": plan.get("verification_rules", {}).get("publish_mode"),
+                    "created_at": row["created_at"],
+                    "published_at": row["published_at"],
+                }
+            )
+        return results
 
     def execute_run(
         self,
@@ -814,3 +853,91 @@ class Coordinator:
             )
             conn.execute("COMMIT;")
         return rec
+
+    # ------------------------------------------------------------------
+    # Receipt persistence & read queries
+    # ------------------------------------------------------------------
+    def save_run_receipt(
+        self,
+        run_id: str,
+        receipt: dict[str, Any],
+        *,
+        artifact_id: str | None = None,
+        published_path: str | None = None,
+    ) -> None:
+        now = _utc_iso()
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO run_receipts (run_id, receipt_json, artifact_id, published_path, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(run_id) DO UPDATE SET
+                    receipt_json = excluded.receipt_json,
+                    artifact_id = excluded.artifact_id,
+                    published_path = excluded.published_path
+                """,
+                (run_id, json.dumps(receipt, sort_keys=True), artifact_id, published_path, now),
+            )
+
+    def get_run_receipt(self, run_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT receipt_json FROM run_receipts WHERE run_id = ?", (run_id,)
+            ).fetchone()
+            if row is None:
+                return None
+            return dict(json.loads(row["receipt_json"]))
+
+    def get_artifact_path(self, artifact_id: str) -> Path | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT published_path FROM run_receipts WHERE artifact_id = ?",
+                (artifact_id,),
+            ).fetchone()
+            if row is None or not row["published_path"]:
+                return None
+            return Path(str(row["published_path"]))
+
+    def list_runs(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        safe_limit = max(1, min(limit, 500))
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT r.run_id, r.caller_id, r.workflow_id, r.revision, r.state,
+                       r.payload_json, r.error_code, r.error_message, r.created_at, r.updated_at,
+                       rr.receipt_json
+                FROM runs r
+                LEFT JOIN run_receipts rr ON rr.run_id = r.run_id
+                ORDER BY r.created_at DESC
+                LIMIT ?
+                """,
+                (safe_limit,),
+            ).fetchall()
+        results: list[dict[str, Any]] = []
+        for row in rows:
+            receipt = json.loads(row["receipt_json"]) if row["receipt_json"] else {}
+            payload = json.loads(row["payload_json"]) if row["payload_json"] else {}
+            results.append(
+                {
+                    "run_id": row["run_id"],
+                    "workflow_id": row["workflow_id"],
+                    "revision": int(row["revision"]),
+                    "state": receipt.get("state") or row["state"],
+                    "inputs": {
+                        k: v for k, v in payload.items() if k in ("month", "region", "portal_url")
+                    },
+                    "evidence_level": receipt.get("evidence_level"),
+                    "fault_attribution": receipt.get("fault_attribution"),
+                    "error_code": receipt.get("error_code") or row["error_code"],
+                    "message": receipt.get("message") or row["error_message"],
+                    "formula_state": receipt.get("formula_state"),
+                    "row_count": receipt.get("row_count"),
+                    "total_paise": receipt.get("total_paise"),
+                    "sha256": receipt.get("sha256"),
+                    "artifact_id": receipt.get("artifact_id"),
+                    "download_url": receipt.get("download_url"),
+                    "created_at": row["created_at"],
+                    "updated_at": row["updated_at"],
+                }
+            )
+        return results

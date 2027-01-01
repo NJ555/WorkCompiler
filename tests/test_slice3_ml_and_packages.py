@@ -135,20 +135,36 @@ def test_wcpkg_export_inspect_traversal_and_semantic_diff(tmp_path: Path) -> Non
     assert d["evidence_level_shift"]["from"] == "E2_EXPORT_FILE"
     assert d["evidence_level_shift"]["to"] == "E3_INDEPENDENT_PORTAL"
 
-    # REST routes
-    app = create_app(data_dir=tmp_path / "api_data")
+    # REST routes (auth required + package_path confinement)
+    app = create_app(data_dir=tmp_path / "api_data", api_token="s3-token")
     app.state.coordinator.save_draft_revision(plan_v1)
     app.state.coordinator.save_draft_revision(plan_v2)
     client = TestClient(app)
+    auth = {"Authorization": "Bearer s3-token"}
 
-    exp_resp = client.post("/v1/packages/export", json={"workflow_id": "wf_s3", "revision": 1})
+    assert client.post("/v1/packages/export", json={"workflow_id": "wf_s3", "revision": 1}).status_code == 401
+    assert client.get("/v1/workflows/wf_s3/diff?from_rev=1&to_rev=2").status_code == 401
+
+    exp_resp = client.post(
+        "/v1/packages/export", headers=auth, json={"workflow_id": "wf_s3", "revision": 1}
+    )
     assert exp_resp.status_code == 200
     insp_resp = client.post(
-        "/v1/packages/inspect", json={"package_path": exp_resp.json()["package_path"]}
+        "/v1/packages/inspect",
+        headers=auth,
+        json={"package_path": exp_resp.json()["package_path"]},
     )
     assert insp_resp.status_code == 200
     assert insp_resp.json()["executed_code"] is False
 
-    diff_resp = client.get("/v1/workflows/wf_s3/diff?from_rev=1&to_rev=2")
+    # Inspecting path outside configured packages directory -> 400
+    esc_insp = client.post(
+        "/v1/packages/inspect",
+        headers=auth,
+        json={"package_path": str(evil_zip)},
+    )
+    assert esc_insp.status_code == 400
+
+    diff_resp = client.get("/v1/workflows/wf_s3/diff?from_rev=1&to_rev=2", headers=auth)
     assert diff_resp.status_code == 200
     assert diff_resp.json()["evidence_level_shift"]["changed"] is True

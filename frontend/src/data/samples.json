@@ -1,0 +1,388 @@
+{
+  "generated_by": "scripts/generate_samples.py",
+  "note": "Real outputs captured from WorkCompiler's local synthetic portal fixture with secrets and filesystem paths removed.",
+  "sample_recording_events": [
+    {
+      "event_schema_version": "1.0.0",
+      "session_id": "rec_sample_sales_west",
+      "seq": 1,
+      "timestamp_utc": "2027-01-01T16:13:50.207321Z",
+      "source": "chrome_mv3",
+      "tab_id": null,
+      "origin": "https://portal.example.internal",
+      "kind": "DOM_SELECT",
+      "locator": {
+        "primary_css": "#month-select",
+        "xpath": null,
+        "aria_role": null,
+        "aria_name": null,
+        "label_text": "Month",
+        "neighbor_texts": [],
+        "dom_path_hash": null
+      },
+      "payload": {
+        "value": "2026-04"
+      }
+    },
+    {
+      "event_schema_version": "1.0.0",
+      "session_id": "rec_sample_sales_west",
+      "seq": 2,
+      "timestamp_utc": "2027-01-01T16:13:50.207632Z",
+      "source": "chrome_mv3",
+      "tab_id": null,
+      "origin": "https://portal.example.internal",
+      "kind": "DOM_SELECT",
+      "locator": {
+        "primary_css": "#region-select",
+        "xpath": null,
+        "aria_role": null,
+        "aria_name": null,
+        "label_text": "Sales Region",
+        "neighbor_texts": [],
+        "dom_path_hash": null
+      },
+      "payload": {
+        "value": "West"
+      }
+    },
+    {
+      "event_schema_version": "1.0.0",
+      "session_id": "rec_sample_sales_west",
+      "seq": 3,
+      "timestamp_utc": "2027-01-01T16:13:50.207708Z",
+      "source": "chrome_mv3",
+      "tab_id": null,
+      "origin": "https://portal.example.internal",
+      "kind": "DOM_FILL",
+      "locator": {
+        "primary_css": "#operator-password",
+        "xpath": null,
+        "aria_role": null,
+        "aria_name": null,
+        "label_text": "Password",
+        "neighbor_texts": [],
+        "dom_path_hash": null
+      },
+      "payload": {
+        "value": "ExampleSecret123!",
+        "input_type": "password"
+      }
+    }
+  ],
+  "reference_plan": {
+    "wir_schema_version": "wir.v3.1",
+    "workflow_id": "wf_sales_west",
+    "slug": "sales-west",
+    "revision": 1,
+    "portable_headless": true,
+    "inputs": {
+      "month": {
+        "name": "month",
+        "param_type": "YearMonth",
+        "required": true,
+        "default": null,
+        "pattern": "^20\\d{2}-(0[1-9]|1[0-2])$",
+        "allowed_values": null,
+        "confirmed": true,
+        "requires_confirmation": false,
+        "inferred_from_event_seq": 1,
+        "example_value": "2026-04"
+      },
+      "region": {
+        "name": "region",
+        "param_type": "Enum",
+        "required": true,
+        "default": null,
+        "pattern": null,
+        "allowed_values": [
+          "North",
+          "South",
+          "East",
+          "West"
+        ],
+        "confirmed": true,
+        "requires_confirmation": false,
+        "inferred_from_event_seq": 2,
+        "example_value": "West"
+      },
+      "allow_empty_report": {
+        "name": "allow_empty_report",
+        "param_type": "Boolean",
+        "required": false,
+        "default": false,
+        "pattern": null,
+        "allowed_values": null,
+        "confirmed": true,
+        "requires_confirmation": false,
+        "inferred_from_event_seq": null,
+        "example_value": null
+      }
+    },
+    "outputs": {
+      "published_report": {
+        "artifact_id": "$artifacts.published_xlsx",
+        "media_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "description": "Atomically published and verified reporting workbook",
+        "sha256": null,
+        "size_bytes": null,
+        "path": null
+      }
+    },
+    "declarative_permissions": {
+      "origins": [
+        "http://127.0.0.1:50639",
+        "http://127.0.0.1:8000",
+        "http://localhost:8000",
+        "https://workcompiler-api.onrender.com"
+      ],
+      "read_paths": [
+        "${RUN_STAGING}"
+      ],
+      "write_paths": [
+        "<configured_output_root>"
+      ],
+      "allow_excel_com": false,
+      "enable_mcp_server": false,
+      "enable_external_ai": false
+    },
+    "policies": {
+      "retry": {
+        "max_attempts": 2,
+        "backoff_ms": [
+          1000,
+          3000
+        ]
+      },
+      "cancellation": "CHECKPOINT_SAFE_STOP",
+      "repair_mode": "DISABLED_IN_NORMAL_RUN",
+      "enable_mcp_server": false,
+      "enable_external_ai": false
+    },
+    "nodes": [
+      {
+        "node_id": "n01_apply_filters",
+        "op": "browser.apply_filters",
+        "depends_on": [],
+        "inputs": {
+          "month": "$inputs.month",
+          "region": "$inputs.region"
+        },
+        "outputs": {
+          "filtered_view": "$artifacts.portal_view_01"
+        },
+        "preconditions": [
+          "origin_in_grants",
+          "session_authenticated"
+        ],
+        "postconditions": [
+          "view_filters_match_inputs"
+        ],
+        "permissions_required": [
+          "origin:http://127.0.0.1:50639"
+        ]
+      },
+      {
+        "node_id": "n02_capture_evidence",
+        "op": "browser.capture_portal_evidence",
+        "depends_on": [
+          "n01_apply_filters"
+        ],
+        "inputs": {
+          "view": "$artifacts.portal_view_01",
+          "month": "$inputs.month",
+          "region": "$inputs.region"
+        },
+        "outputs": {
+          "portal_evidence": "$artifacts.portal_evidence_01"
+        },
+        "preconditions": [
+          "view_filters_match_inputs"
+        ],
+        "postconditions": [
+          "portal_evidence_has_count_and_total"
+        ],
+        "permissions_required": [
+          "origin:http://127.0.0.1:50639"
+        ]
+      },
+      {
+        "node_id": "n03_export_and_stage_csv",
+        "op": "browser.download_and_stage",
+        "depends_on": [
+          "n02_capture_evidence"
+        ],
+        "inputs": {
+          "view": "$artifacts.portal_view_01"
+        },
+        "outputs": {
+          "source_csv": "$artifacts.raw_export_csv"
+        },
+        "preconditions": [
+          "download_id_tracked"
+        ],
+        "postconditions": [
+          "staged_file_exists_non_empty"
+        ],
+        "permissions_required": [
+          "origin:http://127.0.0.1:50639",
+          "fs_write:${RUN_STAGING}"
+        ]
+      },
+      {
+        "node_id": "n04_validate_source_export",
+        "op": "verify.validate_source_artifact",
+        "depends_on": [
+          "n02_capture_evidence",
+          "n03_export_and_stage_csv"
+        ],
+        "inputs": {
+          "source_csv": "$artifacts.raw_export_csv",
+          "portal_evidence": "$artifacts.portal_evidence_01",
+          "expected_month": "$inputs.month",
+          "expected_region": "$inputs.region",
+          "allow_empty": "$inputs.allow_empty_report"
+        },
+        "outputs": {
+          "validated_source": "$artifacts.validated_source_01"
+        },
+        "preconditions": [
+          "staged_file_exists_non_empty"
+        ],
+        "postconditions": [
+          "source_integrity_verified"
+        ],
+        "permissions_required": [
+          "fs_read:${RUN_STAGING}"
+        ]
+      },
+      {
+        "node_id": "n05_transform_excel_tier_a",
+        "op": "excel.tier_a.aggregate_and_build",
+        "depends_on": [
+          "n04_validate_source_export"
+        ],
+        "inputs": {
+          "validated_source": "$artifacts.validated_source_01",
+          "group_by": [
+            "team"
+          ],
+          "sum_column": "amount_paise",
+          "sheets": [
+            "Summary",
+            "Detail"
+          ]
+        },
+        "outputs": {
+          "staged_xlsx": "$artifacts.staged_workbook_01"
+        },
+        "preconditions": [
+          "source_integrity_verified"
+        ],
+        "postconditions": [
+          "staged_workbook_written"
+        ],
+        "permissions_required": [
+          "fs_read:${RUN_STAGING}",
+          "fs_write:${RUN_STAGING}"
+        ]
+      },
+      {
+        "node_id": "n06_independent_verify_output",
+        "op": "verify.reconcile_workbook",
+        "depends_on": [
+          "n02_capture_evidence",
+          "n04_validate_source_export",
+          "n05_transform_excel_tier_a"
+        ],
+        "inputs": {
+          "staged_xlsx": "$artifacts.staged_workbook_01",
+          "validated_source": "$artifacts.validated_source_01",
+          "portal_evidence": "$artifacts.portal_evidence_01",
+          "expected_month": "$inputs.month",
+          "expected_region": "$inputs.region",
+          "allow_empty": "$inputs.allow_empty_report"
+        },
+        "outputs": {
+          "verification_receipt": "$artifacts.verify_receipt_01"
+        },
+        "preconditions": [
+          "staged_workbook_written"
+        ],
+        "postconditions": [
+          "all_invariants_passed"
+        ],
+        "permissions_required": [
+          "fs_read:${RUN_STAGING}"
+        ]
+      },
+      {
+        "node_id": "n07_atomic_publish",
+        "op": "publish.atomic_no_overwrite",
+        "depends_on": [
+          "n06_independent_verify_output"
+        ],
+        "inputs": {
+          "staged_xlsx": "$artifacts.staged_workbook_01",
+          "verification_receipt": "$artifacts.verify_receipt_01",
+          "target_dir": "<configured_output_root>",
+          "filename_template": "sales_{region}_{month}.xlsx"
+        },
+        "outputs": {
+          "published_xlsx": "$artifacts.published_xlsx"
+        },
+        "preconditions": [
+          "all_invariants_passed",
+          "valid_worker_fence"
+        ],
+        "postconditions": [
+          "target_committed_no_overwrite"
+        ],
+        "permissions_required": [
+          "fs_write:<configured_output_root>"
+        ]
+      }
+    ],
+    "verification_rules": {
+      "minimum_evidence_level": "E3_INDEPENDENT_PORTAL",
+      "formula_policy": "TIER_A_LITERAL_OR_TIER_B_EVALUATED",
+      "publish_mode": "ATOMIC_NO_OVERWRITE"
+    },
+    "plan_sha256": "d7ad469035c8c8c99b5b91c22c166ad8b50340ccc7f67c4bb6813307962fb760"
+  },
+  "sample_receipts": {
+    "succeeded": {
+      "run_id": "run_56745810b319428b",
+      "state": "SUCCEEDED",
+      "evidence_level": "E3_INDEPENDENT_PORTAL",
+      "formula_state": "UNCOMPUTED_FORMULA",
+      "row_count": 3,
+      "total_paise": 500000,
+      "sha256": "c3b53c25cbd8ab06cb491c30332ebd100118aa87d95cd4b0f19dcb15ebf4a1f7",
+      "workflow_id": "wf_sales_west",
+      "revision": 1,
+      "inputs": {
+        "month": "2026-04",
+        "region": "West"
+      },
+      "artifact_filename": "sales_report_2026-04_West.xlsx",
+      "is_sanitized_sample": true
+    },
+    "stale_rejected": {
+      "run_id": "run_a570b66db7a14dc7",
+      "state": "FAILED",
+      "fault_attribution": "SOURCE_EXPORT_CORRUPT",
+      "error_code": "ERR_SOURCE_PERIOD_MISMATCH",
+      "message": "Source row 'STALE001' has period '2026-03', expected '2026-04'.",
+      "evidence_level": "E3_INDEPENDENT_PORTAL",
+      "workflow_id": "wf_sales_west",
+      "revision": 1,
+      "inputs": {
+        "month": "2026-04",
+        "region": "West"
+      },
+      "is_sanitized_sample": true
+    }
+  },
+  "minimum_evidence_level": "E3_INDEPENDENT_PORTAL"
+}
